@@ -1,0 +1,16 @@
+gradio>=4.0,<5.0
+gradio_image_annotation
+simple-lama-inpainting
+ultralytics
+noai-watermark
+invisible-watermark
+PyExifTool
+piexif
+Pillow
+ffmpeg-python
+opencv-python-headless
+huggingface_hub
+torch
+torchvision
+pytest
+pytest-mock
