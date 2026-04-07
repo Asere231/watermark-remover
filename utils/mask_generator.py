@@ -1,6 +1,5 @@
 from PIL import Image, ImageDraw
 from typing import List, Tuple
-import numpy as np
 
 def boxes_to_mask(
     image_size: Tuple[int, int],
