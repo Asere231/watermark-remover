@@ -17,14 +17,20 @@ def _lama_frame_by_frame(
     mask: Image.Image,
     output_dir: str,
     progress_queue: Optional[multiprocessing.Queue],
+    per_frame_masks: Optional[list] = None,
 ):
-    """Apply LaMa inpainting to each frame with the same mask. Reports per-frame progress."""
+    """Apply LaMa inpainting to each frame.
+
+    If per_frame_masks is provided (list of Path-like), each frame uses its own mask.
+    Otherwise the same mask Image is applied to all frames.
+    """
     from simple_lama_inpainting import SimpleLama
     lama = SimpleLama()
     total = len(frame_files)
     for i, frame_file in enumerate(frame_files):
         frame = Image.open(str(frame_file)).convert("RGB")
-        result = lama(frame, mask)
+        frame_mask = Image.open(str(per_frame_masks[i])).convert("L") if per_frame_masks else mask
+        result = lama(frame, frame_mask)
         result.save(os.path.join(output_dir, Path(frame_file).name))
         pct = 0.15 + 0.75 * (i + 1) / total
         _progress(progress_queue, pct, f"Processing frame {i + 1}/{total}")
@@ -100,6 +106,9 @@ def process_auto(
     _progress(progress_queue, 0.05, "Extracting frames...")
     frame_count, fps = extract_frames(video_path, frames_dir)
     frame_files = sorted(Path(frames_dir).glob("frame_*.jpg"))
+
+    if not frame_files:
+        return {"status": "no_detection"}
 
     _progress(progress_queue, 0.10, "Detecting watermark on first frame...")
     yolo = YOLO(weights_path)
@@ -181,16 +190,10 @@ def process_manual_moving(
         _run_propainter(frames_dir, masks_dir, processed_dir, progress_queue)
     else:
         mask_files = sorted(Path(masks_dir).glob("mask_*.png"))
-        from simple_lama_inpainting import SimpleLama
-        lama = SimpleLama()
-        total = len(frame_files)
-        for i, (ff, mf) in enumerate(zip(frame_files, mask_files)):
-            frame = Image.open(str(ff)).convert("RGB")
-            mask = Image.open(str(mf)).convert("L")
-            result = lama(frame, mask)
-            result.save(os.path.join(processed_dir, Path(ff).name))
-            pct = 0.15 + 0.75 * (i + 1) / total
-            _progress(progress_queue, pct, f"Processing frame {i + 1}/{total}")
+        _lama_frame_by_frame(
+            frame_files, mask=None, output_dir=processed_dir,
+            progress_queue=progress_queue, per_frame_masks=mask_files,
+        )
 
     _progress(progress_queue, 0.92, "Reassembling video...")
     reassemble_video(processed_dir, video_path, output_path, fps)
