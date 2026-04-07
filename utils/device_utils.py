@@ -1,6 +1,9 @@
 import os
 import logging
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_PROJECT_ROOT = os.path.dirname(_HERE)  # utils/ is one level below root
+
 logger = logging.getLogger(__name__)
 
 def detect_device() -> str:
@@ -19,7 +22,7 @@ def check_propainter_available(device: str) -> bool:
     """ProPainter requires deformable convolutions — only supported on CUDA."""
     if device != "cuda":
         return False
-    if not os.path.exists("ProPainter"):
+    if not os.path.exists(os.path.join(_PROJECT_ROOT, "ProPainter")):
         logger.warning("ProPainter directory not found. Run setup.sh to clone it.")
         return False
     return True
