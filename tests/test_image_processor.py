@@ -2,7 +2,6 @@
 import pytest
 from unittest.mock import patch, MagicMock
 from PIL import Image
-import numpy as np
 import os
 
 @pytest.fixture

@@ -1,10 +1,10 @@
 from PIL import Image
 from typing import Optional
 import multiprocessing
-import os
 
 _lama = None
 _yolo = None
+_yolo_weights_path = None
 
 def _get_lama():
     global _lama
@@ -14,10 +14,11 @@ def _get_lama():
     return _lama
 
 def _get_yolo(weights_path: str):
-    global _yolo
-    if _yolo is None:
+    global _yolo, _yolo_weights_path
+    if _yolo is None or _yolo_weights_path != weights_path:
         from ultralytics import YOLO
         _yolo = YOLO(weights_path)
+        _yolo_weights_path = weights_path
     return _yolo
 
 def process_auto(
