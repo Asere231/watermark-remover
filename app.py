@@ -6,7 +6,6 @@ import shutil
 import multiprocessing
 import queue as _queue
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
 from PIL import Image
 import numpy as np
 
@@ -52,7 +51,9 @@ def _image_auto_worker(image_path, output_path, weights_path, remove_invisible_f
             return result
         if remove_invisible_flag:
             from processors.invisible_processor import strip_metadata, remove_invisible
-            stripped = output_path.replace(".png", "_meta.png")
+            from pathlib import Path as _Path
+            _p = _Path(output_path)
+            stripped = str(_p.with_name(_p.stem + "_meta" + _p.suffix))
             strip_metadata(output_path, stripped)
             remove_invisible(stripped, output_path, device=device, progress_queue=q)
         return result
@@ -67,7 +68,9 @@ def _image_manual_worker(image_path, mask_path, output_path, remove_invisible_fl
             return result
         if remove_invisible_flag:
             from processors.invisible_processor import strip_metadata, remove_invisible
-            stripped = output_path.replace(".png", "_meta.png")
+            from pathlib import Path as _Path
+            _p = _Path(output_path)
+            stripped = str(_p.with_name(_p.stem + "_meta" + _p.suffix))
             strip_metadata(output_path, stripped)
             remove_invisible(stripped, output_path, device=device, progress_queue=q)
         return result
@@ -122,17 +125,29 @@ def process_image_auto(image_np, remove_invisible_wm, progress=gr.Progress()):
     Image.fromarray(image_np).save(input_path)
 
     manager = multiprocessing.Manager()
-    q = manager.Queue()
-    future = executor.submit(
-        _image_auto_worker, input_path, output_path,
-        YOLO_WEIGHTS, remove_invisible_wm, DEVICE, q,
-    )
+    try:
+        q = manager.Queue()
+        future = executor.submit(
+            _image_auto_worker, input_path, output_path,
+            YOLO_WEIGHTS, remove_invisible_wm, DEVICE, q,
+        )
 
-    for pct, msg in _drain_queue(q, future):
-        progress(pct, desc=msg)
+        for pct, msg in _drain_queue(q, future):
+            progress(pct, desc=msg)
 
-    result = future.result()
-    shutil.rmtree(job_dir, ignore_errors=True)
+        # Flush any remaining messages queued before future.done() was detected
+        while True:
+            try:
+                msg = q.get_nowait()
+                if msg[0] == "progress":
+                    progress(msg[1], desc=msg[2])
+            except _queue.Empty:
+                break
+
+        result = future.result()
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        manager.shutdown()
 
     if result["status"] == "no_detection":
         return image_np, None, gr.update(visible=False), \
@@ -166,17 +181,29 @@ def process_image_manual(editor_value, remove_invisible_wm, progress=gr.Progress
     mask.save(mask_path)
 
     manager = multiprocessing.Manager()
-    q = manager.Queue()
-    future = executor.submit(
-        _image_manual_worker, input_path, mask_path, output_path,
-        remove_invisible_wm, DEVICE, q,
-    )
+    try:
+        q = manager.Queue()
+        future = executor.submit(
+            _image_manual_worker, input_path, mask_path, output_path,
+            remove_invisible_wm, DEVICE, q,
+        )
 
-    for pct, msg in _drain_queue(q, future):
-        progress(pct, desc=msg)
+        for pct, msg in _drain_queue(q, future):
+            progress(pct, desc=msg)
 
-    result = future.result()
-    shutil.rmtree(job_dir, ignore_errors=True)
+        # Flush any remaining messages queued before future.done() was detected
+        while True:
+            try:
+                msg = q.get_nowait()
+                if msg[0] == "progress":
+                    progress(msg[1], desc=msg[2])
+            except _queue.Empty:
+                break
+
+        result = future.result()
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        manager.shutdown()
 
     if result["status"] == "error":
         return None, None, gr.update(visible=False), f"Error: {result['message']}"
@@ -195,16 +222,28 @@ def process_video_auto(video_path, progress=gr.Progress()):
     output_path = os.path.join(OUTPUT_DIR, f"{job_id}.mp4")
 
     manager = multiprocessing.Manager()
-    q = manager.Queue()
-    future = executor.submit(
-        _video_auto_worker, video_path, output_path, YOLO_WEIGHTS, job_dir, q,
-    )
+    try:
+        q = manager.Queue()
+        future = executor.submit(
+            _video_auto_worker, video_path, output_path, YOLO_WEIGHTS, job_dir, q,
+        )
 
-    for pct, msg in _drain_queue(q, future):
-        progress(pct, desc=msg)
+        for pct, msg in _drain_queue(q, future):
+            progress(pct, desc=msg)
 
-    result = future.result()
-    shutil.rmtree(job_dir, ignore_errors=True)
+        # Flush any remaining messages queued before future.done() was detected
+        while True:
+            try:
+                msg = q.get_nowait()
+                if msg[0] == "progress":
+                    progress(msg[1], desc=msg[2])
+            except _queue.Empty:
+                break
+
+        result = future.result()
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        manager.shutdown()
 
     if result["status"] == "no_detection":
         return None, gr.update(visible=False), \
@@ -235,17 +274,29 @@ def process_video_manual(video_path, editor_value, watermark_type, progress=gr.P
     mask.save(mask_path)
 
     manager = multiprocessing.Manager()
-    q = manager.Queue()
-    future = executor.submit(
-        _video_manual_worker, video_path, mask_path, output_path,
-        watermark_type, job_dir, q,
-    )
+    try:
+        q = manager.Queue()
+        future = executor.submit(
+            _video_manual_worker, video_path, mask_path, output_path,
+            watermark_type, job_dir, q,
+        )
 
-    for pct, msg in _drain_queue(q, future):
-        progress(pct, desc=msg)
+        for pct, msg in _drain_queue(q, future):
+            progress(pct, desc=msg)
 
-    result = future.result()
-    shutil.rmtree(job_dir, ignore_errors=True)
+        # Flush any remaining messages queued before future.done() was detected
+        while True:
+            try:
+                msg = q.get_nowait()
+                if msg[0] == "progress":
+                    progress(msg[1], desc=msg[2])
+            except _queue.Empty:
+                break
+
+        result = future.result()
+    finally:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        manager.shutdown()
 
     if result["status"] == "error":
         return None, gr.update(visible=False), f"Error: {result['message']}"
@@ -320,8 +371,6 @@ def build_ui():
                     manual_img_btn = gr.Button("Remove Watermark", variant="primary")
 
                 img_status = gr.Textbox(label="Status", interactive=False)
-                img_before = gr.State(None)
-                img_after = gr.State(None)
                 img_slider = gr.ImageSlider(label="Before / After", visible=False)
                 img_download = gr.File(label="Download Result", visible=False)
 
@@ -335,24 +384,34 @@ def build_ui():
                         image_np, remove_invisible_wm, progress
                     )
                     slider_val = (before, after) if after is not None else None
-                    return slider_val, slider_update, status
+                    # Find the output path from OUTPUT_DIR — get the most recently modified .png
+                    import glob, os as _os
+                    files = sorted(glob.glob(_os.path.join(OUTPUT_DIR, "*.png")), key=_os.path.getmtime)
+                    out_file = files[-1] if files and after is not None else None
+                    download_update = gr.update(visible=out_file is not None, value=out_file)
+                    return slider_val, slider_update, status, download_update
 
                 def _show_slider_manual(editor_value, remove_invisible_wm, progress=gr.Progress()):
                     before, after, slider_update, status = process_image_manual(
                         editor_value, remove_invisible_wm, progress
                     )
                     slider_val = (before, after) if after is not None else None
-                    return slider_val, slider_update, status
+                    # Find the output path from OUTPUT_DIR — get the most recently modified .png
+                    import glob, os as _os
+                    files = sorted(glob.glob(_os.path.join(OUTPUT_DIR, "*.png")), key=_os.path.getmtime)
+                    out_file = files[-1] if files and after is not None else None
+                    download_update = gr.update(visible=out_file is not None, value=out_file)
+                    return slider_val, slider_update, status, download_update
 
                 auto_img_btn.click(
                     _show_slider_auto,
                     inputs=[auto_img_input, auto_invisible],
-                    outputs=[img_slider, img_slider, img_status],
+                    outputs=[img_slider, img_slider, img_status, img_download],
                 )
                 manual_img_btn.click(
                     _show_slider_manual,
                     inputs=[manual_img_editor, manual_invisible],
-                    outputs=[img_slider, img_slider, img_status],
+                    outputs=[img_slider, img_slider, img_status, img_download],
                 )
 
             # ── Video tab ─────────────────────────────────────────────────────
