@@ -8,3 +8,8 @@ __pycache__/
 *.egg-info/
 dist/
 .DS_Store
+venv/
+.venv/
+build/
+*.pt
+*.pth
