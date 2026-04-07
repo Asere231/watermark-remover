@@ -31,7 +31,7 @@ def remove_invisible(
     (SynthID, StableSignature, TreeRing, DWT-DCT).
 
     Uses the noai-watermark package. Requires ~4 GB for the SD model on first run.
-    Falls back to metadata-only strip if package unavailable.
+    Raises RuntimeError if noai-watermark is not installed.
     """
     def _progress(pct: float, msg: str):
         if progress_queue:
@@ -39,7 +39,7 @@ def remove_invisible(
 
     try:
         import noai_watermark
-    except (ImportError, TypeError):
+    except ImportError:
         raise RuntimeError(
             "noai-watermark not installed. Run: pip install noai-watermark"
         )
