@@ -1,7 +1,5 @@
 # tests/test_ffmpeg_utils.py
 import pytest
-from unittest.mock import patch, MagicMock
-import os
 from utils.ffmpeg_utils import parse_fps, has_audio_stream
 
 def test_parse_fps_simple():
@@ -25,3 +23,11 @@ def test_has_audio_stream_true():
 def test_has_audio_stream_false():
     probe_data = {"streams": [{"codec_type": "video"}]}
     assert has_audio_stream(probe_data) is False
+
+def test_parse_fps_zero_denominator():
+    with pytest.raises(ValueError, match="zero denominator"):
+        parse_fps("0/0")
+
+def test_parse_fps_invalid_format():
+    with pytest.raises(ValueError, match="Invalid fps string"):
+        parse_fps("30")

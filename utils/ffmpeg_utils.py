@@ -4,9 +4,17 @@ from pathlib import Path
 from typing import Tuple, Dict, Any
 
 def parse_fps(fps_str: str) -> float:
-    """Parse a fractional fps string like '30000/1001' into a float."""
-    num, den = fps_str.split("/")
-    return float(num) / float(den)
+    """Parse a fractional fps string like '30000/1001' into a float.
+
+    Raises ValueError for invalid formats or zero denominators.
+    """
+    if "/" not in fps_str:
+        raise ValueError(f"Invalid fps string (expected 'num/den'): {fps_str!r}")
+    num, den = fps_str.split("/", 1)
+    num_f, den_f = float(num), float(den)
+    if den_f == 0:
+        raise ValueError(f"FPS string has zero denominator: {fps_str!r}")
+    return num_f / den_f
 
 def has_audio_stream(probe_data: Dict[str, Any]) -> bool:
     """Return True if probe data contains at least one audio stream."""
@@ -20,7 +28,11 @@ def extract_frames(video_path: str, output_dir: str) -> Tuple[int, float]:
     """
     os.makedirs(output_dir, exist_ok=True)
     probe = ffmpeg.probe(video_path)
-    video_stream = next(s for s in probe["streams"] if s["codec_type"] == "video")
+    video_stream = next(
+        (s for s in probe["streams"] if s["codec_type"] == "video"), None
+    )
+    if video_stream is None:
+        raise ValueError(f"No video stream found in {video_path!r}")
     source_fps = parse_fps(video_stream["r_frame_rate"])
 
     pattern = os.path.join(output_dir, "frame_%06d.jpg")
