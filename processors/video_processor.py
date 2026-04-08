@@ -50,7 +50,7 @@ def _run_propainter(
         "--output", output_dir,
         "--fp16",
     ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, timeout=3600)  # 1-hour ceiling; hang won't lock the app
 
 def _track_moving_watermark(
     frame_files: list,

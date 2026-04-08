@@ -117,7 +117,7 @@ def _drain_queue(q, future):
 
 def process_image_auto(image_np, remove_invisible_wm, progress=gr.Progress()):
     if image_np is None:
-        return None, None, gr.update(visible=False), "Please upload an image first."
+        return None, None, gr.update(visible=False), "Please upload an image first.", None
 
     job_id, job_dir = _new_job()
     input_path = os.path.join(job_dir, "input.png")
@@ -151,23 +151,23 @@ def process_image_auto(image_np, remove_invisible_wm, progress=gr.Progress()):
 
     if result["status"] == "no_detection":
         return image_np, None, gr.update(visible=False), \
-               "No watermarks detected. Try Manual mode to draw the region."
+               "No watermarks detected. Try Manual mode to draw the region.", None
     if result["status"] == "error":
-        return image_np, None, gr.update(visible=False), f"Error: {result['message']}"
+        return image_np, None, gr.update(visible=False), f"Error: {result['message']}", None
 
     output_img = np.array(Image.open(output_path))
-    return image_np, output_img, gr.update(visible=True), "Done!"
+    return image_np, output_img, gr.update(visible=True), "Done!", output_path
 
 def process_image_manual(editor_value, remove_invisible_wm, progress=gr.Progress()):
     if editor_value is None:
-        return None, None, gr.update(visible=False), "Please upload and draw a mask first."
+        return None, None, gr.update(visible=False), "Please upload and draw a mask first.", None
 
     from utils.mask_generator import editor_layer_to_mask
 
     background = editor_value.get("background")
     layers = editor_value.get("layers", [])
     if background is None or not layers:
-        return None, None, gr.update(visible=False), "Draw a mask over the watermark first."
+        return None, None, gr.update(visible=False), "Draw a mask over the watermark first.", None
 
     bg_img = Image.fromarray(background).convert("RGB")
     layer_img = Image.fromarray(layers[0]).convert("RGBA")
@@ -206,11 +206,11 @@ def process_image_manual(editor_value, remove_invisible_wm, progress=gr.Progress
         manager.shutdown()
 
     if result["status"] == "error":
-        return None, None, gr.update(visible=False), f"Error: {result['message']}"
+        return None, None, gr.update(visible=False), f"Error: {result['message']}", None
 
     input_np = np.array(bg_img)
     output_np = np.array(Image.open(output_path))
-    return input_np, output_np, gr.update(visible=True), "Done!"
+    return input_np, output_np, gr.update(visible=True), "Done!", output_path
 
 # ── Video event handlers ───────────────────────────────────────────────────────
 
@@ -380,26 +380,18 @@ def build_ui():
                 img_mode.change(toggle_img_mode, img_mode, [auto_img_col, manual_img_col])
 
                 def _show_slider_auto(image_np, remove_invisible_wm, progress=gr.Progress()):
-                    before, after, slider_update, status = process_image_auto(
+                    before, after, slider_update, status, out_file = process_image_auto(
                         image_np, remove_invisible_wm, progress
                     )
                     slider_val = (before, after) if after is not None else None
-                    # Find the output path from OUTPUT_DIR — get the most recently modified .png
-                    import glob, os as _os
-                    files = sorted(glob.glob(_os.path.join(OUTPUT_DIR, "*.png")), key=_os.path.getmtime)
-                    out_file = files[-1] if files and after is not None else None
                     download_update = gr.update(visible=out_file is not None, value=out_file)
                     return slider_val, slider_update, status, download_update
 
                 def _show_slider_manual(editor_value, remove_invisible_wm, progress=gr.Progress()):
-                    before, after, slider_update, status = process_image_manual(
+                    before, after, slider_update, status, out_file = process_image_manual(
                         editor_value, remove_invisible_wm, progress
                     )
                     slider_val = (before, after) if after is not None else None
-                    # Find the output path from OUTPUT_DIR — get the most recently modified .png
-                    import glob, os as _os
-                    files = sorted(glob.glob(_os.path.join(OUTPUT_DIR, "*.png")), key=_os.path.getmtime)
-                    out_file = files[-1] if files and after is not None else None
                     download_update = gr.update(visible=out_file is not None, value=out_file)
                     return slider_val, slider_update, status, download_update
 
