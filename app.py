@@ -43,7 +43,15 @@ executor = ProcessPoolExecutor(max_workers=1)
 
 # ── Worker functions (run in subprocess) ──────────────────────────────────────
 
+def _worker_init():
+    """Ensure the project root is on sys.path in spawned subprocesses."""
+    import sys, os as _os
+    _root = _os.path.dirname(_os.path.abspath(__file__))
+    if _root not in sys.path:
+        sys.path.insert(0, _root)
+
 def _image_auto_worker(image_path, output_path, weights_path, remove_invisible_flag, device, q):
+    _worker_init()
     try:
         from processors.image_processor import process_auto
         result = process_auto(image_path, weights_path, output_path, q)
@@ -61,6 +69,7 @@ def _image_auto_worker(image_path, output_path, weights_path, remove_invisible_f
         return {"status": "error", "message": str(e)}
 
 def _image_manual_worker(image_path, mask_path, output_path, remove_invisible_flag, device, q):
+    _worker_init()
     try:
         from processors.image_processor import process_manual
         result = process_manual(image_path, mask_path, output_path, q)
@@ -77,14 +86,17 @@ def _image_manual_worker(image_path, mask_path, output_path, remove_invisible_fl
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
-def _video_auto_worker(video_path, output_path, weights_path, job_dir, q):
+def _video_auto_worker(video_path, output_path, weights_path, boxes, q):
+    _worker_init()
     try:
-        from processors.video_processor import process_auto
-        return process_auto(video_path, weights_path, output_path, job_dir, q)
+        from processors.video_processor import process_auto_fast
+        return process_auto_fast(video_path, weights_path, output_path,
+                                 boxes_override=boxes, progress_queue=q)
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
 def _video_manual_worker(video_path, mask_path, output_path, watermark_type, job_dir, q):
+    _worker_init()
     try:
         if watermark_type == "Moving":
             from processors.video_processor import process_manual_moving
@@ -214,24 +226,58 @@ def process_image_manual(editor_value, remove_invisible_wm, progress=gr.Progress
 
 # ── Video event handlers ───────────────────────────────────────────────────────
 
-def process_video_auto(video_path, progress=gr.Progress()):
+# State shared between detect and confirm steps (per-session via gr.State)
+def detect_video_watermarks(video_path, progress=gr.Progress()):
+    """Step 1: run YOLO on first frame in-process (no subprocess overhead)."""
     if video_path is None:
-        return None, gr.update(visible=False), "Please upload a video first."
+        return gr.update(visible=False), [], gr.update(interactive=False), \
+               "Please upload a video first."
 
-    job_id, job_dir = _new_job()
-    output_path = os.path.join(OUTPUT_DIR, f"{job_id}.mp4")
+    try:
+        progress(0.2, desc="Extracting first frame...")
+        from processors.video_processor import detect_watermarks_on_frame
+        progress(0.6, desc="Running watermark detection...")
+        preview_arr, boxes = detect_watermarks_on_frame(video_path, YOLO_WEIGHTS)
+    except Exception as e:
+        return gr.update(visible=False), [], gr.update(interactive=False), \
+               f"Detection error: {e}"
+
+    # Save preview to a file — more reliable than passing numpy arrays through gr.update
+    preview_path = os.path.join(TEMP_DIR, f"preview_{uuid.uuid4()}.jpg")
+    Image.fromarray(preview_arr).save(preview_path)
+
+    progress(1.0, desc="Detection complete.")
+    if not boxes:
+        return gr.update(visible=True, value=preview_path), [], \
+               gr.update(interactive=False), \
+               "No watermarks detected. Try Manual mode to draw the mask."
+
+    return gr.update(visible=True, value=preview_path), boxes, \
+           gr.update(interactive=True), \
+           f"Found {len(boxes)} region(s). Review the preview, then click Confirm."
+
+
+def process_video_auto(video_path, boxes, progress=gr.Progress()):
+    """Step 2: use pre-detected boxes to run fast overlay inpainting."""
+    if video_path is None:
+        return None, gr.update(visible=False), "Please upload a video first.", \
+               gr.update(visible=False)
+    if not boxes:
+        return None, gr.update(visible=False), "Run Detect first.", \
+               gr.update(visible=False)
+
+    output_path = os.path.join(OUTPUT_DIR, f"{uuid.uuid4()}.mp4")
 
     manager = multiprocessing.Manager()
     try:
         q = manager.Queue()
         future = executor.submit(
-            _video_auto_worker, video_path, output_path, YOLO_WEIGHTS, job_dir, q,
+            _video_auto_worker, video_path, output_path, YOLO_WEIGHTS, boxes, q,
         )
 
         for pct, msg in _drain_queue(q, future):
             progress(pct, desc=msg)
 
-        # Flush any remaining messages queued before future.done() was detected
         while True:
             try:
                 msg = q.get_nowait()
@@ -242,16 +288,17 @@ def process_video_auto(video_path, progress=gr.Progress()):
 
         result = future.result()
     finally:
-        shutil.rmtree(job_dir, ignore_errors=True)
         manager.shutdown()
 
     if result["status"] == "no_detection":
         return None, gr.update(visible=False), \
-               "No watermarks detected. Try Manual mode to draw the region."
+               "No watermarks detected. Try Manual mode.", gr.update(visible=False)
     if result["status"] == "error":
-        return None, gr.update(visible=False), f"Error: {result['message']}"
+        return None, gr.update(visible=False), f"Error: {result['message']}", \
+               gr.update(visible=False)
 
-    return output_path, gr.update(visible=True), "Done!"
+    dl_update = gr.update(visible=True, value=output_path)
+    return output_path, gr.update(visible=True), "Done!", dl_update
 
 def process_video_manual(video_path, editor_value, watermark_type, progress=gr.Progress()):
     if video_path is None:
@@ -371,7 +418,9 @@ def build_ui():
                     manual_img_btn = gr.Button("Remove Watermark", variant="primary")
 
                 img_status = gr.Textbox(label="Status", interactive=False)
-                img_slider = gr.ImageSlider(label="Before / After", visible=False)
+                with gr.Row(visible=False) as img_result_row:
+                    img_before = gr.Image(label="Before", interactive=False)
+                    img_after = gr.Image(label="After", interactive=False)
                 img_download = gr.File(label="Download Result", visible=False)
 
                 def toggle_img_mode(mode):
@@ -379,40 +428,44 @@ def build_ui():
 
                 img_mode.change(toggle_img_mode, img_mode, [auto_img_col, manual_img_col])
 
-                def _show_slider_auto(image_np, remove_invisible_wm, progress=gr.Progress()):
-                    before, after, slider_update, status, out_file = process_image_auto(
+                def _show_result_auto(image_np, remove_invisible_wm, progress=gr.Progress()):
+                    before, after, _, status, out_file = process_image_auto(
                         image_np, remove_invisible_wm, progress
                     )
-                    slider_val = (before, after) if after is not None else None
+                    row_update = gr.update(visible=after is not None)
                     download_update = gr.update(visible=out_file is not None, value=out_file)
-                    return slider_val, slider_update, status, download_update
+                    return before, after, row_update, status, download_update
 
-                def _show_slider_manual(editor_value, remove_invisible_wm, progress=gr.Progress()):
-                    before, after, slider_update, status, out_file = process_image_manual(
+                def _show_result_manual(editor_value, remove_invisible_wm, progress=gr.Progress()):
+                    before, after, _, status, out_file = process_image_manual(
                         editor_value, remove_invisible_wm, progress
                     )
-                    slider_val = (before, after) if after is not None else None
+                    row_update = gr.update(visible=after is not None)
                     download_update = gr.update(visible=out_file is not None, value=out_file)
-                    return slider_val, slider_update, status, download_update
+                    return before, after, row_update, status, download_update
 
                 auto_img_btn.click(
-                    _show_slider_auto,
+                    _show_result_auto,
                     inputs=[auto_img_input, auto_invisible],
-                    outputs=[img_slider, img_slider, img_status, img_download],
+                    outputs=[img_before, img_after, img_result_row, img_status, img_download],
                 )
                 manual_img_btn.click(
-                    _show_slider_manual,
+                    _show_result_manual,
                     inputs=[manual_img_editor, manual_invisible],
-                    outputs=[img_slider, img_slider, img_status, img_download],
+                    outputs=[img_before, img_after, img_result_row, img_status, img_download],
                 )
 
             # ── Video tab ─────────────────────────────────────────────────────
             with gr.Tab("Video"):
                 vid_mode = gr.Radio(["Auto", "Manual"], value="Auto", label="Mode")
+                detected_boxes = gr.State([])  # persists boxes between detect→confirm
 
                 with gr.Column(visible=True) as auto_vid_col:
                     auto_vid_input = gr.Video(label="Upload Video")
-                    auto_vid_btn = gr.Button("Remove Watermark", variant="primary")
+                    with gr.Row():
+                        auto_detect_btn = gr.Button("1. Detect Watermark", variant="secondary")
+                        auto_confirm_btn = gr.Button("2. Remove Watermark", variant="primary",
+                                                     interactive=False)
 
                 with gr.Column(visible=False) as manual_vid_col:
                     manual_vid_input = gr.Video(label="Upload Video")
@@ -424,12 +477,30 @@ def build_ui():
                     manual_vid_btn = gr.Button("Remove Watermark", variant="primary")
 
                 vid_status = gr.Textbox(label="Status", interactive=False)
+                auto_preview = gr.File(label="Detection Preview (download to review red boxes)",
+                                       visible=False)
                 vid_result = gr.Video(label="Result", visible=False)
+                vid_download = gr.File(label="Download Result", visible=False)
 
                 def toggle_vid_mode(mode):
                     return gr.update(visible=mode == "Auto"), gr.update(visible=mode == "Manual")
 
                 vid_mode.change(toggle_vid_mode, vid_mode, [auto_vid_col, manual_vid_col])
+
+                auto_detect_btn.click(
+                    detect_video_watermarks,
+                    inputs=[auto_vid_input],
+                    outputs=[auto_preview, detected_boxes, auto_confirm_btn, vid_status],
+                )
+
+                def _confirm_handler(video_path, boxes, progress=gr.Progress()):
+                    return process_video_auto(video_path, boxes, progress)
+
+                auto_confirm_btn.click(
+                    _confirm_handler,
+                    inputs=[auto_vid_input, detected_boxes],
+                    outputs=[vid_result, vid_result, vid_status, vid_download],
+                )
 
                 manual_vid_input.upload(
                     load_first_frame,
@@ -437,25 +508,17 @@ def build_ui():
                     outputs=[manual_vid_frame],
                 )
 
-                def _video_auto_handler(video_path, progress=gr.Progress()):
-                    out_path, vid_update, status = process_video_auto(video_path, progress)
-                    return out_path, vid_update, status
-
                 def _video_manual_handler(video_path, editor_value, watermark_type, progress=gr.Progress()):
                     out_path, vid_update, status = process_video_manual(
                         video_path, editor_value, watermark_type, progress
                     )
-                    return out_path, vid_update, status
+                    dl_update = gr.update(visible=out_path is not None, value=out_path)
+                    return out_path, vid_update, status, dl_update
 
-                auto_vid_btn.click(
-                    _video_auto_handler,
-                    inputs=[auto_vid_input],
-                    outputs=[vid_result, vid_result, vid_status],
-                )
                 manual_vid_btn.click(
                     _video_manual_handler,
                     inputs=[manual_vid_input, manual_vid_frame, wm_type],
-                    outputs=[vid_result, vid_result, vid_status],
+                    outputs=[vid_result, vid_result, vid_status, vid_download],
                 )
 
     return demo
@@ -464,4 +527,4 @@ def build_ui():
 if __name__ == "__main__":
     demo = build_ui()
     demo.queue()
-    demo.launch(server_name="127.0.0.1", server_port=7860, share=False)
+    demo.launch(server_name="0.0.0.0", server_port=7860, share=False)
